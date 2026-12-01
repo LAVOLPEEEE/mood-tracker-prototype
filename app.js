@@ -47,6 +47,7 @@ const RATES = ['Полезные', 'Приятные', 'Банальные', 'Н
 const RED = ['не хочу жить', 'покончить', 'убить себя', 'навредить себе', 'суицид'];
 const LABELS = { water: 'Пила воду', food: 'Нормально поела', air: 'Свежий воздух', move: 'Двигалась', fun: 'Что-то для удовольствия', rest: 'Отдых без телефона', work: 'Учёба или работа', many: 'Много дел', event: 'Волнение перед экзаменом', future: 'Переживания о будущем', lonely: 'Не хватает общения', irritated: 'Конфликт', tension: 'Сильное напряжение', none: 'Ничего особенного' };
 const KEY = 'mood-proto-v2';
+const QNAMES = ['Сон', 'Как выспалась', 'Самочувствие', 'Загруженность', 'Общение', 'Забота о себе', 'Что повлияло', 'Формат', 'Что нужнее', 'Время'];
 
 const hours = v => Math.round((3 + v / 100 * 9) * 2) / 2;
 const esc = t => String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -62,12 +63,14 @@ function cat(w) {
     `<path d="M84 108 L96 108 L90 115 Z" fill="#F29BB5"/><path d="M70 120 Q90 ${my.toFixed(1)} 110 120" fill="none" stroke="#1E1A2E" stroke-width="5" stroke-linecap="round"/>`;
 }
 
-const fresh = () => ({ day: 1, days: [], d: null, screen: 'home', step: 1, ci: 0, chat: [{ from: 'bot', text: 'Привет! Я помощник. Я анализирую твои отметки, предлагаю советы и могу просто выслушать. Выбери готовый вопрос внизу или напиши своими словами.' }], pending: '', weeklyDone: false, wstep: 0, rates: [], wfreq: 50, wtext: '', open: -1, why: false, media: false, si: 0, resetArm: false });
+const fresh = () => ({ day: 1, days: [], d: null, screen: 'home', step: 1, ci: 0, chat: [{ from: 'bot', text: 'Привет! Я помощник. Я анализирую твои отметки, предлагаю советы и могу просто выслушать. Выбери готовый вопрос внизу или напиши своими словами.' }], pending: '', weeklyDone: false, wstep: 0, rates: [], wfreq: 50, wtext: '', open: -1, why: false, media: false, si: 0, resetArm: false, set: defSet() });
+function defSet() { const d = new Date(); d.setDate(d.getDate() - 10); return { cycle: false, start: d.toISOString().slice(0, 10), len: 28, mlen: 5, text: false }; }
 let S = null;
 try { S = JSON.parse(localStorage.getItem(KEY)); } catch (e) { S = null; }
 if (!S || !Array.isArray(S.days)) S = fresh();
+if (!S.set) S.set = defSet();
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { } };
-const newDraft = () => ({ sleep: 50, quality: 50, feel: 50, load: 50, social: 50, care: [], infl: [], fmt: [], need: [], res: '', cards: [], ki: 0, choice: '', feedback: '', note: '' });
+const newDraft = () => ({ sleep: 50, quality: 50, feel: 50, load: 50, social: 50, care: [], infl: [], fmt: [], need: [], res: '', cards: [], ki: 0, choice: '', feedback: '', note: '', texts: {}, cycle: null });
 const today = () => S.days[S.day - 1];
 const curCard = e => e && e.cards.length ? e.cards[e.ki % e.cards.length] : null;
 
@@ -87,6 +90,16 @@ function pickCards(d) {
   return ok.length ? ok : out;
 }
 function supportKey(e) { if (e.infl.includes('event') || e.infl.includes('future')) return 'anx'; if (e.feel >= 65) return 'good'; if (e.quality < 40 || e.sleep < 34) return 'tired'; return 'low'; }
+function cycleInfo(day) {
+  const c = S.set; if (!c.cycle || !c.start) return null;
+  const st = new Date(c.start + 'T00:00:00'), now = new Date(); now.setHours(0, 0, 0, 0);
+  if (isNaN(st)) return null;
+  const len = Math.max(20, Math.min(45, +c.len || 28)), ml = Math.max(2, Math.min(10, +c.mlen || 5));
+  const diff = Math.floor((now - st) / 864e5) + (day - 1);
+  const cd = ((diff % len) + len) % len + 1;
+  const phase = cd <= ml ? 'менструация' : cd < len - 15 ? 'фолликулярная фаза' : cd <= len - 12 ? 'овуляция' : 'лютеиновая фаза';
+  return { day: cd, phase, len };
+}
 const avg = a => a.reduce((s, x) => s + x, 0) / a.length;
 function insight() {
   const D = S.days; if (D.length < 4) return null;
@@ -105,13 +118,15 @@ const dot = e => e ? emo(e.feel / 100) : '';
 function vHome() {
   const t = today(), n = S.days.length, ins = insight(), prev = S.day > 1 ? S.days[S.day - 2] : null;
   const sheet = prev && prev.fmt.includes('rec') && !prev.feedback && !t;
-  let h = `<div class="scr"><div class="top"><h1>День ${S.day}</h1><span class="pill">${n} ${n === 1 ? 'день' : n >= 2 && n <= 4 ? 'дня' : 'дней'} с нами</span></div>`;
+  const cy = cycleInfo(S.day);
+  let h = `<div class="scr"><div class="top"><h1>День ${S.day}</h1><span style="display:flex;gap:8px;align-items:center"><span class="pill">${n} ${n === 1 ? 'день' : n >= 2 && n <= 4 ? 'дня' : 'дней'} с нами</span><button class="gear" data-a="go" data-v="settings" aria-label="Настройки"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button></span></div>`;
+  if (cy) h += `<span class="chip">Цикл: день ${cy.day}, ${cy.phase} (примерно)</span>`;
   h += '<div class="card"><span class="mut" style="font-weight:600">Моя неделя</span><div class="week">' + Array.from({ length: 7 }, (_, i) => `<span><i style="${S.days[i] ? 'background:' + dot(S.days[i]) : ''}"></i>Д${i + 1}</span>`).join('') + '</div></div>';
   h += ins ? `<div class="hero"><small>Аналитика открыта · инсайт на сегодня</small><b>${esc(ins)}</b></div>` : `<div class="hero"><small>Аналитика</small><b>Откроется после 4 дней отметок. Осталось: ${4 - n}</b></div>`;
   if (n >= 4 && !S.weeklyDone) h += '<button class="weekly" data-a="weekly"><span><b>Еженедельный опрос</b><small>1 раз в неделю · 1 минута</small></span><span aria-hidden="true" style="font-size:22px;color:#6B5A1E">›</span></button>';
   if (!t) h += '<h1 style="font-size:22px;margin-top:4px">Как ты сегодня?</h1><button class="btn" data-a="start">Записать состояние</button>';
   else h += `<h1 style="font-size:22px;margin-top:4px">Спасибо, что заглянула!</h1><button class="btn" data-a="go" data-v="result">Открыть итог дня</button><button class="btn2" data-a="nextday">Перейти к дню ${S.day + 1} ›</button>`;
-  h += `<button class="reset" data-a="reset">${S.resetArm ? 'Нажми ещё раз, чтобы стереть все дни' : 'Начать тест заново'}</button></div>`;
+  h += '</div>';
   if (sheet) {
     const c = CARDS[curCard(prev)];
     h += `<div class="sheet"><div><span class="mut" style="font-weight:600">Вчерашний совет</span><h1 style="font-size:20px">Помогла ли тебе рекомендация «${esc(c.title)}»?</h1>` + ['Помогло', 'Без изменений', 'Стало хуже', 'Я отложила'].map(o => `<button data-a="fb" data-v="${o}">${o}</button>`).join('') + '</div></div>';
@@ -122,8 +137,9 @@ function progress(total, step, back) { return `<div class="prog"><button class="
 function vSlider(cfg, v, btn) {
   const w = cfg.w(v);
   return `<div class="scr"><h1 style="min-height:60px">${cfg.q}</h1><div class="panel" id="panel" style="background:${emo(w)}"><svg id="cat" width="190" height="180" viewBox="0 0 180 170" aria-hidden="true">${cat(w)}</svg><b id="lab">${label(cfg, v)}</b><span id="val">${cfg.txt ? cfg.txt(v) : ''}</span></div>
-  <label class="mut" for="rng" style="position:absolute;left:-9999px">${cfg.q}</label><input id="rng" type="range" min="0" max="100" value="${v}"><div class="ends"><span>${cfg.lo}</span><span>${cfg.hi}</span></div><div style="flex:1"></div><button class="btn" data-a="${btn}">Далее</button></div>`;
+  <label class="mut" for="rng" style="position:absolute;left:-9999px">${cfg.q}</label><input id="rng" type="range" min="0" max="100" value="${v}"><div class="ends"><span>${cfg.lo}</span><span>${cfg.hi}</span></div>${ftxt()}<div style="flex:1"></div><button class="btn" data-a="${btn}">Далее</button></div>`;
 }
+const ftxt = () => S.set.text && S.screen === 'checkin' ? `<label class="field" for="ftxt">Своими словами (необязательно)<textarea class="ftxt" id="ftxt" placeholder="Можно описать подробнее">${esc((S.d.texts || {})[S.step] || '')}</textarea></label>` : '';
 function deckItems() { const k = S.step === 6 ? 'care' : 'infl'; let it = DECKS[k].items; if (k === 'infl' && S.d.infl.length) it = it.filter(x => x[1] !== 'none'); return it; }
 function vCheckin() {
   const d = S.d, total = d.fmt.includes('rec') ? 10 : 8;
@@ -131,11 +147,11 @@ function vCheckin() {
   if (S.step <= 5) return h + vSlider(SLIDERS[S.step - 1], d[SLIDERS[S.step - 1].key], 'next');
   if (S.step <= 7) {
     const D = DECKS[S.step === 6 ? 'care' : 'infl'], it = deckItems(), cur = it[S.ci];
-    return h + `<div class="scr"><h1>${D.q}</h1><span class="mut">${D.hint}</span><div class="deck">${S.ci + 1 < it.length ? '<div class="under"></div>' : ''}<div class="sw ${S.step === 6 && S.ci === 0 && S.day === 1 ? 'hint' : ''}" id="sw"><div style="display:flex;justify-content:space-between;width:100%"><span class="tag no" id="tno">Не то</span><span class="tag yes" id="tyes">Про меня</span></div><b>${cur[0]}</b><span class="mut">${S.ci + 1} из ${it.length}</span></div></div><div class="row"><button class="btn2" style="color:var(--ink);border-color:var(--line);min-height:52px" data-a="swipe" data-v="0">✕ Не то</button><button class="btn" data-a="swipe" data-v="1">✓ Про меня</button></div></div>`;
+    return h + `<div class="scr"><h1>${D.q}</h1><span class="mut">${D.hint}</span><div class="deck">${S.ci + 1 < it.length ? '<div class="under"></div>' : ''}<div class="sw ${S.step === 6 && S.ci === 0 && S.day === 1 ? 'hint' : ''}" id="sw"><div style="display:flex;justify-content:space-between;width:100%"><span class="tag no" id="tno">Не то</span><span class="tag yes" id="tyes">Про меня</span></div><b>${cur[0]}</b><span class="mut">${S.ci + 1} из ${it.length}</span></div></div><div class="row"><button class="btn2" style="color:var(--ink);border-color:var(--line);min-height:52px" data-a="swipe" data-v="0">✕ Не то</button><button class="btn" data-a="swipe" data-v="1">✓ Про меня</button></div>${ftxt()}</div>`;
   }
-  if (S.step === 8) return h + `<div class="scr"><h1>Что тебе сейчас хочется получить?</h1><span class="mut">Можно выбрать оба варианта</span>` + FMT.map(f => { const on = d.fmt.includes(f[0]); return `<button class="opt ${on ? 'on' : ''}" aria-pressed="${on}" data-a="fmt" data-v="${f[0]}"><span class="box">${on ? '✓' : ''}</span><span><b>${f[1]}</b><small>${f[2]}</small></span></button>`; }).join('') + `<div style="flex:1"></div><button class="btn" data-a="next" ${d.fmt.length ? '' : 'disabled'}>Далее</button></div>`;
-  if (S.step === 9) return h + `<div class="scr"><h1>Что тебе сейчас нужнее?</h1><span class="mut">Можно выбрать несколько</span>` + NEEDS.map((n, i) => { const on = d.need.includes(n[0]); return `<button class="opt ${on ? 'on' : ''}" style="padding:12px 16px" aria-pressed="${on}" data-a="need" data-v="${i}"><span class="box">${on ? '✓' : ''}</span><span><b style="font-size:16px">${n[0]}</b><small>${n[1]}</small></span></button>`; }).join('') + `<div style="flex:1"></div><button class="btn" data-a="next" ${d.need.length ? '' : 'disabled'}>Далее</button></div>`;
-  return h + `<div class="scr"><h1>Сколько у тебя есть времени?</h1><span class="mut">Подберём совет под твой ресурс</span><div class="tiles">` + RES.map((r, i) => { const on = d.res === r[0]; return `<button class="tile ${on ? 'on' : ''}" aria-pressed="${on}" data-a="res" data-v="${i}"><b>${r[1]}</b><small>${r[2]}</small></button>`; }).join('') + `</div><div style="flex:1"></div><button class="btn" data-a="finish" ${d.res ? '' : 'disabled'}>Подобрать совет</button></div>`;
+  if (S.step === 8) return h + `<div class="scr"><h1>Что тебе сейчас хочется получить?</h1><span class="mut">Можно выбрать оба варианта</span>` + FMT.map(f => { const on = d.fmt.includes(f[0]); return `<button class="opt ${on ? 'on' : ''}" aria-pressed="${on}" data-a="fmt" data-v="${f[0]}"><span class="box">${on ? '✓' : ''}</span><span><b>${f[1]}</b><small>${f[2]}</small></span></button>`; }).join('') + `${ftxt()}<div style="flex:1"></div><button class="btn" data-a="next" ${d.fmt.length ? '' : 'disabled'}>Далее</button></div>`;
+  if (S.step === 9) return h + `<div class="scr"><h1>Что тебе сейчас нужнее?</h1><span class="mut">Можно выбрать несколько</span>` + NEEDS.map((n, i) => { const on = d.need.includes(n[0]); return `<button class="opt ${on ? 'on' : ''}" style="padding:12px 16px" aria-pressed="${on}" data-a="need" data-v="${i}"><span class="box">${on ? '✓' : ''}</span><span><b style="font-size:16px">${n[0]}</b><small>${n[1]}</small></span></button>`; }).join('') + `${ftxt()}<div style="flex:1"></div><button class="btn" data-a="next" ${d.need.length ? '' : 'disabled'}>Далее</button></div>`;
+  return h + `<div class="scr"><h1>Сколько у тебя есть времени?</h1><span class="mut">Подберём совет под твой ресурс</span><div class="tiles">` + RES.map((r, i) => { const on = d.res === r[0]; return `<button class="tile ${on ? 'on' : ''}" aria-pressed="${on}" data-a="res" data-v="${i}"><b>${r[1]}</b><small>${r[2]}</small></button>`; }).join('') + `</div>${ftxt()}<div style="flex:1"></div><button class="btn" data-a="finish" ${d.res ? '' : 'disabled'}>Подобрать совет</button></div>`;
 }
 function vResult() {
   const e = today(); if (!e) return vHome();
@@ -167,9 +183,12 @@ function vEntry() {
   const e = S.days[S.open], c = curCard(e), kv = (k, v) => `<div class="kv"><span>${k}</span><b>${v}</b></div>`;
   let h = `<div class="scr"><button class="link" data-a="go" data-v="diary">‹ Все записи</button><div class="top"><h1>День ${S.open + 1}</h1><span class="pill" style="background:${dot(e)};border-color:transparent;color:var(--ink)">${label(SLIDERS[2], e.feel)}</span></div><div class="card">`;
   h += kv('Сон', SLIDERS[0].txt(e.sleep)) + kv('Как выспалась', label(SLIDERS[1], e.quality)) + kv('Самочувствие', label(SLIDERS[2], e.feel)) + kv('Загруженность', label(SLIDERS[3], e.load)) + kv('Общение', label(SLIDERS[4], e.social));
+  if (e.cycle) h += kv('Цикл', 'день ' + e.cycle.day + ', ' + e.cycle.phase);
   h += kv('Забота о себе', e.care.length ? e.care.map(k => LABELS[k]).join(', ') : 'ничего не отмечено') + kv('Что повлияло', e.infl.length ? e.infl.map(k => LABELS[k]).join(', ') : 'ничего не отмечено') + '</div>';
   if (e.fmt.includes('rec') && c) h += `<div class="rec"><span class="k">Совет дня</span><h3>${CARDS[c].title}</h3><p class="mut">${CARDS[c].short}</p>${e.feedback ? `<div class="lite">Оценка: ${e.feedback}</div>` : ''}</div>`;
   if (e.fmt.includes('sup')) h += `<div class="sup"><small style="font-weight:600;opacity:.85">Поддержка</small><p>${SUPPORT[supportKey(e)][0]}</p></div>`;
+  const tx = Object.keys(e.texts || {}).filter(k => e.texts[k].trim());
+  if (tx.length) h += '<div class="card"><b>Твои слова</b>' + tx.map(k => `<span><span class="mut">${QNAMES[k - 1]}:</span> ${esc(e.texts[k])}</span>`).join('') + '</div>';
   if (e.note) h += `<div class="card"><b>Дополнение</b><span>${esc(e.note)}</span></div>`;
   return h + '</div>' + nav();
 }
@@ -181,11 +200,21 @@ function vWeekly() {
   if (st === 2) return h + vSlider(WSL, S.wfreq, 'wnext');
   return h + `<div class="scr"><h1>Что нам стоит улучшить?</h1><label class="mut" for="wt">Необязательно, но нам правда важно</label><textarea id="wt" style="min-height:160px;border:2px solid var(--lav);border-radius:16px;padding:14px;font-size:16px;resize:none;background:#fff" placeholder="Например: хочется больше советов на вечер">${esc(S.wtext)}</textarea><div style="flex:1"></div><button class="btn" data-a="wsend">Отправить</button></div>`;
 }
+function vSettings() {
+  const c = S.set, sw = (k, on) => `<button class="switch ${on ? 'on' : ''}" role="switch" aria-checked="${on}" data-a="tog" data-v="${k}" aria-label="${k === 'cycle' ? 'Трекер цикла' : 'Свой текст в ответах'}"></button>`;
+  let h = '<div class="scr"><button class="link" data-a="go" data-v="home">‹ Назад</button><h1 style="font-size:26px">Настройки</h1>';
+  h += `<div class="card"><div class="set"><span><b>Трекер цикла</b><small>Отмечать цикл, чтобы видеть, как он связан с настроением</small></span>${sw('cycle', c.cycle)}</div>`;
+  if (c.cycle) { const cy = cycleInfo(S.day); h += `<label class="field" for="cstart">Первый день последних месячных<input type="date" id="cstart" value="${esc(c.start)}"></label><div class="fields"><label class="field" for="clen">Длина цикла, дней<input type="number" inputmode="numeric" min="20" max="45" id="clen" value="${+c.len}"></label><label class="field" for="cml">Месячные, дней<input type="number" inputmode="numeric" min="2" max="10" id="cml" value="${+c.mlen}"></label></div>${cy ? `<span class="chip">Сегодня: день ${cy.day}, ${cy.phase}</span>` : ''}`; }
+  h += '</div>';
+  h += `<div class="card"><div class="set"><span><b>Свой текст в ответах</b><small>Под каждым вопросом чек-ина появится поле, чтобы ответить своими словами. Если выключено, только слайдеры и карточки</small></span>${sw('text', c.text)}</div></div>`;
+  h += `<div class="card"><b>Данные</b><span class="mut">Все отметки хранятся только в этом браузере</span><button class="btn2" style="color:#B42318;border-color:#F3C4C0" data-a="reset">${S.resetArm ? 'Нажми ещё раз, чтобы стереть все дни' : 'Начать тест заново'}</button></div>`;
+  return h + '</div>' + nav();
+}
 const vLoading = () => '<div class="scr" style="align-items:center;justify-content:center;gap:22px"><div class="dots" aria-hidden="true"><i></i><i></i><i></i></div><h1 style="font-size:20px;font-weight:600">Подбираю для тебя…</h1></div>';
 const vSos = () => '<div class="scr"><h1>Ты не одна. Давай сначала позаботимся о твоей безопасности</h1><p style="margin:0">Если ты можешь навредить себе или кому-то прямо сейчас, позвони в экстренную службу или кризисную линию и напиши человеку, которому доверяешь, чтобы он был рядом.</p><a href="tel:112" class="btn" style="text-align:center;text-decoration:none;background:#B42318;display:block">Позвонить 112</a><div class="card" style="text-align:center;font-weight:600">Кризисная линия: [НОМЕР КРИЗИСНОЙ ЛИНИИ]</div><button class="btn2" data-a="go" data-v="bot">Вернуться к помощнику</button></div>';
 
 function render() {
-  const v = { home: vHome, checkin: vCheckin, loading: vLoading, result: vResult, bot: vBot, diary: vDiary, entry: vEntry, weekly: vWeekly, sos: vSos }[S.screen] || vHome;
+  const v = { home: vHome, checkin: vCheckin, loading: vLoading, result: vResult, bot: vBot, diary: vDiary, entry: vEntry, weekly: vWeekly, sos: vSos, settings: vSettings }[S.screen] || vHome;
   document.getElementById('app').innerHTML = v();
   after(); save();
 }
@@ -216,6 +245,8 @@ function after() {
   const chat = document.getElementById('chat'); if (chat) chat.scrollTop = chat.scrollHeight;
   const f = document.getElementById('sendf');
   if (f) f.addEventListener('submit', e => { e.preventDefault(); const t = document.getElementById('msg').value.trim(); if (t) sendMsg(t); });
+  const ft = document.getElementById('ftxt'); if (ft) ft.addEventListener('input', () => { S.d.texts = S.d.texts || {}; S.d.texts[S.step] = ft.value; save(); });
+  [['cstart', 'start'], ['clen', 'len'], ['cml', 'mlen']].forEach(([id, k]) => { const el = document.getElementById(id); if (el) el.addEventListener('change', () => { S.set[k] = el.value; render(); }); });
   const wt = document.getElementById('wt'); if (wt) wt.addEventListener('input', () => { S.wtext = wt.value; save(); });
 }
 let busy = false;
@@ -232,7 +263,7 @@ function decide(yes) {
   }, 260);
 }
 function finish() {
-  const d = S.d; d.cards = d.fmt.includes('rec') ? pickCards(d) : []; d.ki = 0;
+  const d = S.d; d.cards = d.fmt.includes('rec') ? pickCards(d) : []; d.ki = 0; d.cycle = cycleInfo(S.day);
   S.days[S.day - 1] = d; S.d = null; S.why = false; S.media = false; S.screen = 'loading'; render();
   setTimeout(() => { S.screen = 'result'; render(); }, 1500);
 }
@@ -251,7 +282,18 @@ function ask(q) {
     const c = id || curCard(last);
     if (!c) botSay('Подборка появится, когда я предложу тебе первый совет. Отметь состояние и выбери «Рекомендация».');
     else botSay('Под твоё состояние подойдёт:\n' + MEDIA[c].map(m => `• ${m[0]}: ${m[1]}. ${m[2]}`).join('\n'));
-  } else botSay('Пока не могу ответить: данных о цикле у меня нет. Если хочешь, включи трекер цикла в настройках и продолжай отмечать состояние, тогда через несколько недель я смогу что-то заметить.');
+  } else {
+    const cy = cycleInfo(S.day);
+    if (!cy) botSay('Пока не могу ответить: данных о цикле у меня нет. Если хочешь, включи трекер цикла в настройках (шестерёнка на главной) и продолжай отмечать состояние, тогда через пару циклов я смогу что-то заметить.');
+    else {
+      const by = {}; D.filter(x => x.cycle).forEach(x => { (by[x.cycle.phase] = by[x.cycle.phase] || []).push(x.feel); });
+      const ph = Object.keys(by).filter(k => by[k].length >= 2);
+      let txt = `Сейчас примерно ${cy.day}-й день цикла, ${cy.phase}.`;
+      if (ph.length >= 2) { ph.sort((a, b) => avg(by[b]) - avg(by[a])); const dlt = avg(by[ph[0]]) - avg(by[ph[ph.length - 1]]); txt += dlt >= 15 ? `\nПо твоим отметкам самочувствие было лучше в фазе «${ph[0]}», чем в фазе «${ph[ph.length - 1]}». Это пока предварительно: для уверенных выводов нужно хотя бы 2–3 цикла.` : '\nЗаметной разницы между фазами пока не видно.'; }
+      else txt += '\nЧтобы увидеть связь цикла с настроением, нужно больше отметок: хотя бы по несколько дней в разных фазах, а лучше 2–3 полных цикла. Я буду следить и скажу, если что-то замечу.';
+      botSay(txt);
+    }
+  }
   render();
 }
 function sendMsg(t) {
@@ -280,6 +322,7 @@ const A = {
   fb: v => { S.days[S.day - 2].feedback = v; render(); },
   nextday: () => { S.day++; S.screen = 'home'; S.si = 0; render(); },
   reset: () => { if (!S.resetArm) { S.resetArm = true; render(); return; } S = fresh(); render(); },
+  tog: v => { S.set[v] = !S.set[v]; render(); },
   weekly: () => { S.screen = 'weekly'; S.wstep = 1; render(); },
   wback: () => { if (S.wstep > 1) S.wstep--; else S.screen = 'home'; render(); },
   rate: v => { toggle(S.rates, RATES[+v]); render(); },

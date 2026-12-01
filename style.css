@@ -99,3 +99,14 @@ nav button.on{color:var(--p);font-weight:700}
 .sheet button{background:var(--soft);border:none;border-radius:14px;padding:14px;font-size:16px;font-weight:600;text-align:left;min-height:48px}
 .reset{background:none;border:none;color:var(--mut);font-size:13px;text-decoration:underline;padding:8px;min-height:40px}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+.gear{width:44px;height:44px;border-radius:50%;border:none;background:#fff;color:var(--p);display:flex;align-items:center;justify-content:center;flex:none}
+.chip{align-self:flex-start;background:#FDE8EF;color:#8A2350;border-radius:999px;padding:6px 12px;font-size:13px;font-weight:600}
+.set{display:flex;justify-content:space-between;align-items:center;gap:14px}
+.set b{display:block;font-size:16px}.set small{display:block;font-size:13px;color:var(--mut);margin-top:2px}
+.switch{width:52px;height:32px;border-radius:999px;background:var(--line);position:relative;border:none;flex:none;transition:background .2s}
+.switch::after{content:'';position:absolute;top:4px;left:4px;width:24px;height:24px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.2);transition:transform .2s}
+.switch.on{background:var(--p)}.switch.on::after{transform:translateX(20px)}
+.field{display:flex;flex-direction:column;gap:6px;font-size:14px;color:var(--mut)}
+.field input,.ftxt{border:2px solid var(--lav);border-radius:12px;padding:12px;font-size:16px;color:var(--ink);background:#fff;width:100%}
+.ftxt{min-height:76px;resize:none}
+.fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
