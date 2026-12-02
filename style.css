@@ -184,3 +184,4 @@ input::placeholder,textarea::placeholder{color:#9A93B5;-webkit-text-fill-color:#
 /* iOS Safari: date input otherwise ignores width and overflows the card */
 input[type=date]{-webkit-appearance:none;appearance:none;display:block;width:100%;max-width:100%;min-width:100%;min-height:52px;line-height:24px;font-family:inherit}
 input[type=date]::-webkit-date-and-time-value{text-align:left;margin:0}
+.quick .cq{background:var(--card);border:1.5px solid var(--lav)}
