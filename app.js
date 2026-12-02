@@ -437,14 +437,14 @@ function vSettings() {
 }
 function vQuiz() {
   const it = QFLAT[S.qi], q = QUIZ[it.qi], cur = S.qa[it.qi + ':' + it.ii];
-  return progress(QFLAT.length, S.qi + 1, 'qback') + `<div class="scr"><span class="k" style="font-size:13px;font-weight:600;color:var(--pt)">${q.title}</span><span class="mut">${q.intro}</span><h1>${it.t}</h1><div class="stack">` + q.opts.map(o => `<button class="opt ${cur === o[1] ? 'on' : ''}" style="padding:14px 16px;align-items:center" data-a="qans" data-v="${o[1]}"><span class="box">${cur === o[1] ? '✓' : ''}</span><span><b style="font-size:16px">${o[0]}</b></span></button>`).join('') + '</div></div>';
+  return progress(QFLAT.length, S.qi + 1, 'qback') + `<div class="scr"><span class="k" style="font-size:13px;font-weight:600;color:var(--pt)">${q.title}</span><span class="mut">${q.intro}</span><h1>${it.t}</h1><div class="stack">` + q.opts.map(o => `<button class="opt ${cur === o[1] ? 'on' : ''}" style="padding:14px 16px;align-items:center" data-a="qans" data-v="${o[1]}"><span class="box">${cur === o[1] ? '✓' : ''}</span><span><b style="font-size:16px">${o[0]}</b></span></button>`).join('') + `</div><div style="flex:1"></div><button class="btn" data-a="qnext" ${cur == null ? 'disabled' : ''}>${S.qi + 1 < QFLAT.length ? 'Продолжить' : 'Посмотреть результат'}</button></div>`;
 }
 function vQuizRes() {
   const r = S.quiz[S.quiz.length - 1], x = quizText(r), prev = S.quiz.length > 1 ? S.quiz[S.quiz.length - 2] : null;
   let h = `<div class="scr"><h1 style="font-size:26px">Результаты опросника</h1><span class="mut">День ${r.day}. Это ориентир для тебя, а не диагноз.</span>`;
   h += `<div class="card"><h2>${x.wt}</h2><div class="meter"><i style="width:${Math.max(4, r.who)}%;background:${emo(r.who / 100)}"></i></div><span class="mut">Индекс самочувствия: ${r.who} из 100${prev ? ` (в прошлый раз ${prev.who})` : ''}</span><span>${x.wd}</span></div>`;
   h += `<div class="card"><h2>Тревога и настроение</h2><div class="kv"><span>Тревога</span><b>${r.anx} из 6</b></div><div class="kv"><span>Сниженное настроение</span><b>${r.dep} из 6</b></div><span>${x.pd}</span></div>`;
-  if (x.heavy) h += '<div class="card" style="border:2px solid #F3C4C0"><b>Тебе не обязательно справляться одной</b><span>Если тяжело уже давно, обратись к психологу или врачу. Если становится совсем плохо, есть экстренная помощь.</span><button class="btn2" style="color:#B42318;border-color:#F3C4C0" data-a="go" data-v="sos">Где найти помощь</button></div>';
+  if (x.heavy) h += '<div class="card" style="border:2px solid #F3C4C0"><b>Тебе не обязательно справляться {одной|одному}</b><span>Если тяжело уже давно, обратись к психологу или врачу. Если становится совсем плохо, есть экстренная помощь.</span><button class="btn2" style="color:#B42318;border-color:#F3C4C0" data-a="go" data-v="sos">Где найти помощь</button></div>';
   return h + '<span class="mut" style="font-size:13px">Вопросы основаны на опросниках WHO-5 и PHQ-4. Повторить можно через две недели.</span><div style="flex:1"></div><button class="btn" data-a="go" data-v="home">На главную</button></div>';
 }
 function report() {
@@ -611,7 +611,8 @@ const A = {
   skip: () => { S.days[S.day - 1] = null; S.day++; S.screen = 'home'; render(); },
   quiz: () => { S.quizOffer = false; S.qa = {}; S.qi = 0; S.screen = 'quiz'; render(); },
   quizlater: () => { S.quizOffer = false; render(); },
-  qans: v => { const it = QFLAT[S.qi]; S.qa[it.qi + ':' + it.ii] = +v; if (S.qi + 1 < QFLAT.length) { S.qi++; render(); } else { const r = quizScore(S.qa); S.quiz.push(Object.assign({ day: S.day }, r)); S.screen = 'quizres'; render(); } },
+  qans: v => { const it = QFLAT[S.qi]; S.qa[it.qi + ':' + it.ii] = +v; document.querySelectorAll('[data-a="qans"]').forEach(b => { const on = b.dataset.v === String(v); b.classList.toggle('on', on); b.querySelector('.box').textContent = on ? '✓' : ''; }); const nb = document.querySelector('[data-a="qnext"]'); if (nb) nb.disabled = false; },
+  qnext: () => { const it = QFLAT[S.qi]; if (S.qa[it.qi + ':' + it.ii] == null) return; if (S.qi + 1 < QFLAT.length) { S.qi++; render(); } else { const r = quizScore(S.qa); S.quiz.push(Object.assign({ day: S.day }, r)); S.screen = 'quizres'; render(); } },
   qback: () => { if (S.qi > 0) { S.qi--; render(); } else { S.screen = 'home'; render(); } },
   theme: v => { S.set.theme = v; render(); },
   copy: () => { const txt = T(report()), st = document.getElementById('cpst'); const ok = () => { if (st) st.textContent = 'Скопировано! Можно вставить в сообщение или заметку.'; }; const fb = () => { const el = document.getElementById('rep'); if (el) { const r = document.createRange(); r.selectNodeContents(el); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); } if (st) st.textContent = 'Текст выделен: нажми «Копировать» в меню.'; }; try { navigator.clipboard.writeText(txt).then(ok, fb); } catch (e) { fb(); } },
