@@ -68,6 +68,136 @@ R24: [
 { t: 'Статья', title: 'Doing What Matters in Times of Stress', by: 'Всемирная организация здравоохранения', genre: 'иллюстрированное руководство', desc: 'Короткие упражнения от ВОЗ на заземление и работу с тяжёлыми мыслями.', why: 'Особенно полезны упражнения на заземление, замечание и называние переживаний, а также дистанцирование от тяжёлых мыслей.', q: 'WHO Doing What Matters in Times of Stress' },
 { t: 'Музыка', title: '«Nuvole Bianche»', by: 'Ludovico Einaudi', genre: 'неоклассика', desc: 'Мягкая фортепианная композиция, под которую хорошо делать упражнение на заземление.', why: 'Спокойная музыка помогает снизить напряжение и вернуть внимание к тому, что вокруг.', q: 'Ludovico Einaudi Nuvole Bianche' }]
 };
+const ACT = { water: 'пил{а} достаточно воды', food: 'нормально ел{а}', air: 'был{а} на свежем воздухе', move: '{двигалась|двигался}', fun: 'делал{а} что-то для удовольствия', rest: 'отдыхал{а} без телефона' };
+const INF = { work: 'учёба или работа', many: 'много дел', event: 'волнение перед важным событием', future: 'переживания о будущем', lonely: 'нехватка общения', irritated: 'конфликты', tension: 'сильное напряжение' };
+const NEG = ['many', 'event', 'future', 'lonely', 'irritated', 'tension'];
+const lc = s => s.charAt(0) === '{' ? s.replace(/^\{(.)([^|]*)\|(.)/, (m, a, b, c) => '{' + a.toLowerCase() + b + '|' + c.toLowerCase()) : s.charAt(0).toLowerCase() + s.slice(1);
+const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
+const moodL = v => lc(label(SLIDERS[2], v));
+const wellbeing = e => 0.5 * e.feel + 0.2 * e.quality + 0.15 * (100 - e.load) + 0.15 * (100 - Math.abs(e.social - 50) * 2);
+const pick = (arr, k) => arr[((k % arr.length) + arr.length) % arr.length];
+
+/* ---------- подбор рекомендации: баллы по всем ответам и истории ---------- */
+function scoreCard(id, d, hist) {
+  let s = 0; const r = [], has = x => d.infl.includes(x), need = x => d.need.includes(x), H = hours(d.sleep);
+  const add = (v, t) => { s += v; if (t) r.push(t); };
+  if (id === 'R01') { if (has('many')) add(3, 'ты отметил{а}, что дел слишком много'); if (d.load > 70) add(2, `загруженность сегодня «${lc(label(SLIDERS[3], d.load))}»`); if (need('Решить проблему')) add(1, 'тебе сейчас нужнее решить проблему'); if (has('work')) add(0.5, 'на состояние влияет учёба или работа'); }
+  if (id === 'R02') { if (has('work')) add(1.5, 'на состояние влияет учёба или работа'); if (need('Решить проблему')) add(2, 'тебе сейчас нужнее решить проблему'); if (d.load > 50 && !has('many')) add(0.5); if (d.res === '10 минут') add(1, 'у тебя есть около 10 минут, как раз на первый шаг'); }
+  if (id === 'R04') { if (has('event')) add(4, 'ты волнуешься перед важным событием'); if (d.feel < 50) add(0.5); }
+  if (id === 'R05') { if (has('future')) add(4, 'тебя беспокоят мысли о будущем'); if (d.feel < 45 && !has('event')) add(0.5); }
+  if (id === 'R09') { if (has('lonely')) add(3, 'тебе не хватает общения'); if (d.social < 20) add(2, 'сегодня почти не было общения'); if (need('Почувствовать контакт')) add(2, 'тебе хочется почувствовать контакт'); const ls = hist.filter(x => x.social < 25).length; if (ls >= 2) add(1, `общения было мало уже ${ls} ${plural(ls, 'день', 'дня', 'дней')}`); }
+  if (id === 'R18') { if (H < 6) add(3, `ты спал{а} около ${SLIDERS[0].txt(d.sleep)}`); if (d.quality < 35) add(2, `после сна ты «${lc(label(SLIDERS[1], d.quality))}»`); const ls = hist.slice(-3).filter(x => hours(x.sleep) < 6).length; if (ls >= 2 && H < 6) add(1.5, `недосып повторяется: это уже ${ls + 1}-й день из последних`); }
+  if (id === 'R20') { if (has('irritated')) add(4, 'был конфликт или ссора'); if (d.load > 70) add(0.5); }
+  if (id === 'R22') { const neg = d.infl.filter(x => NEG.includes(x)).length; if (d.feel >= 65) add(3, `самочувствие сегодня «${moodL(d.feel)}»`); s -= neg * 1.5; if (!neg && d.feel >= 65) add(1, 'ничего тяжёлого сегодня не отмечено'); if (need('Отвлечься')) add(0.7); }
+  if (id === 'R24') { if (has('tension')) add(3, 'ты отметил{а} сильное напряжение'); if (d.feel < 30) add(2, `самочувствие сегодня «${moodL(d.feel)}»`); if (need('Восстановить силы')) add(1, 'тебе сейчас нужнее восстановить силы'); if (d.res === 'Сейчас нет ресурса' || d.res === '2 минуты') add(d.feel < 50 ? 1.5 : 0.5, 'сил и времени сейчас совсем мало'); }
+  if (need('Восстановить силы') && (id === 'R18' || id === 'R22')) s += 0.5;
+  topicsIn(Object.values(d.texts || {}).join(' ')).forEach(k => { if (TCARD[k] === id) add(2, `ты написал{а} про ${TNAME[k]}`); });
+  const rt = {}; hist.slice(-3).forEach(x => topicsOf(x).forEach(k => rt[k] = 1)); Object.keys(rt).forEach(k => { if (TCARD[k] === id) add(1, `в дневнике ты недавно писал{а} про ${TNAME[k]}`); });
+  hist.forEach(x => {
+    if (curCard(x) !== id) return;
+    if (x.feedback === 'Помогло') { s += 1.5; if (!r.includes('похожий совет тебе уже помогал')) r.push('похожий совет тебе уже помогал'); }
+    else if (x.feedback === 'Без изменений') s -= 0.7;
+    else if (x.feedback === 'Стало хуже') s -= 100;
+  });
+  if (hist.slice(-2).some(x => curCard(x) === id && x.feedback !== 'Помогло')) s -= 1.2;
+  return { id, s, r };
+}
+function pickCards(d) {
+  const hist = S.days.slice(0, S.day - 1).filter(Boolean);
+  const all = Object.keys(CARDS).map(id => scoreCard(id, d, hist)).sort((a, b) => b.s - a.s);
+  let good = all.filter(x => x.s > 0.5);
+  if (!good.length) good = all.filter(x => x.s > -50).sort((a, b) => (wellbeing(d) < 45 ? (b.id === 'R24') - (a.id === 'R24') : (b.id === 'R22') - (a.id === 'R22')));
+  d.reasons = {}; good.forEach(x => { d.reasons[x.id] = x.r; });
+  return good.map(x => x.id);
+}
+function cardTip(d) {
+  const t = [];
+  if (d.res === '2 минуты') t.push('Если сейчас есть только пара минут, начни с самого первого шага. Этого уже достаточно.');
+  else if (d.res === '10 минут') t.push('Десяти минут хватит, чтобы попробовать.');
+  else if (d.res === '30 минут и больше') t.push('Времени достаточно, можно не торопиться и сделать это спокойно.');
+  else if (d.res === 'Сейчас нет ресурса') t.push('Если сил совсем нет, просто прочитай и вернись к этому, когда станет полегче.');
+  if (!d.care.includes('water') && !d.care.includes('food')) t.push('И не забудь про воду и еду: без них любые советы работают хуже.');
+  else if (!d.care.includes('air') && !d.care.includes('move') && d.feel < 60) t.push('Если получится, выйди ненадолго на воздух, даже 5 минут помогают.');
+  return t.join(' ');
+}
+
+/* ---------- поддержка: собирается из частей под ответы ---------- */
+function composeSupport(e, k) {
+  const w = wellbeing(e), neg = e.infl.filter(x => NEG.includes(x)), tone = w < 42 || e.infl.includes('tension') ? 'low' : (w >= 62 && !neg.length ? 'good' : 'mid');
+  const OPEN = { low: ['Похоже, сегодня тебе непросто.', 'По твоим ответам видно, что день был тяжёлым.', 'Сегодня тебе нелегко, и это видно.'], mid: ['Спасибо, что отметил{а}, как ты.', 'Сегодня день скорее ровный, и это тоже нормально.', 'Хорошо, что ты находишь минутку для себя.'], good: ['Как здорово, что сегодня тебе хорошо!', 'Сегодня хороший день, и это приятно видеть.', 'Похоже, день удался!'] };
+  const ACK = [];
+  if (e.infl.includes('tension')) ACK.push('Когда напряжение такое сильное, важно сначала просто выдохнуть, а уже потом что-то решать.');
+  if (e.infl.includes('event')) ACK.push('Волноваться перед важным — нормально: значит, тебе не всё равно.');
+  if (e.infl.includes('future')) ACK.push('Тревожные мысли о будущем звучат убедительно, но это ещё не факты.');
+  if (hours(e.sleep) < 6) ACK.push('Мало сна делает всё тяжелее, дело не в тебе.');
+  if (e.infl.includes('many') || e.load > 70) ACK.push('Дел сейчас правда много, и ты не обязан{а} успеть всё сегодня.');
+  if (e.infl.includes('lonely') || e.social < 20) ACK.push('Когда не хватает людей рядом, всё ощущается тяжелее. С тобой всё в порядке.');
+  if (e.infl.includes('irritated')) ACK.push('Конфликты выматывают, даже если ты прав{а}.');
+  const acts = e.care.map(x => ACT[x]);
+  const PRAISE = acts.length ? `Ты сегодня ${acts.slice(0, 3).join(', ')}${acts.length > 3 ? ' и не только' : ''}. Это правда считается заботой о себе.` : (tone === 'low' ? 'Даже то, что ты отметил{а} своё состояние, уже забота о себе.' : '');
+  const n = entries().length, STREAK = n >= 3 && k % 2 === 0 ? `Ты отмечаешь состояние уже ${n} ${plural(n, 'день', 'дня', 'дней')}, и это помогает лучше понимать себя.` : '';
+  const CLOSE = { low: ['Не обязательно справляться со всем сразу.', 'Тяжёлые состояния проходят, даже если сейчас так не кажется.', 'Позаботься сегодня о себе так, как {позаботилась|позаботился} бы о близком человеке.'], mid: ['Пусть вечер будет спокойным.', 'Береги себя.', 'Ровные дни тоже нужны: в них набираются силы.'], good: ['Запомни, что помогло, это пригодится в другие дни.', 'Пусть это настроение задержится подольше.', 'Можно записать в дневник, что сделало день хорошим.'] };
+  const ack = ACK.length ? [pick(ACK, k), ACK.length > 1 && tone === 'low' ? pick(ACK, k + 1) : ''].filter((x, i, a) => x && a.indexOf(x) === i) : [];
+  return [pick(OPEN[tone], k + e.feel), ...ack, k % 3 === 1 ? '' : PRAISE, STREAK, pick(CLOSE[tone], k + e.load)].filter(Boolean).join(' ');
+}
+
+/* ---------- аналитика по всем дням ---------- */
+function analyze(D) {
+  const n = D.length, res = { n, F: [], trend: '', helped: [], best: -1, worst: -1 };
+  if (n < 4) return res;
+  const fs = x => avg(x.map(e => e.feel));
+  const split = (get) => { const v = D.map(get).slice().sort((a, b) => a - b), m = v[Math.floor((v.length - 1) / 2)]; const hi = D.filter(e => get(e) > m), lo = D.filter(e => get(e) <= m); return hi.length >= 2 && lo.length >= 2 ? { m, hi, lo, d: fs(hi) - fs(lo) } : null; };
+  const push = (text, la, a, lb, b) => res.F.push({ text, la, a, lb, b, s: Math.abs(a - b) });
+  let x = split(e => hours(e.sleep)); if (x && x.d >= 12) push(`Когда ты спишь больше ${String(x.m).replace('.', ',')} ч, самочувствие заметно лучше`, `Сон больше ${String(x.m).replace('.', ',')} ч`, fs(x.hi), `Сон ${String(x.m).replace('.', ',')} ч и меньше`, fs(x.lo));
+  x = split(e => e.quality); if (x && x.d >= 12) push('Когда ты просыпаешься бодрее, весь день проходит легче', 'Бодрое утро', fs(x.hi), 'Тяжёлое утро', fs(x.lo));
+  x = split(e => e.load); if (x && x.d <= -12) push('В дни с большой нагрузкой тебе заметно тяжелее', 'Много дел', fs(x.hi), 'Нагрузка меньше', fs(x.lo));
+  x = split(e => e.social); if (x && x.d >= 12) push('В дни, когда больше общения, самочувствие лучше', 'Больше общения', fs(x.hi), 'Меньше общения', fs(x.lo)); else if (x && x.d <= -12) push('Когда общения слишком много, ты устаёшь сильнее', 'Много общения', fs(x.hi), 'Меньше общения', fs(x.lo));
+  Object.keys(ACT).forEach(k => { const w = D.filter(e => e.care.includes(k)), o = D.filter(e => !e.care.includes(k)); if (w.length >= 2 && o.length >= 2 && fs(w) - fs(o) >= 12) push(`В дни, когда ты ${ACT[k]}, самочувствие лучше`, 'Да', fs(w), 'Нет', fs(o)); });
+  Object.keys(INF).forEach(k => { const w = D.filter(e => e.infl.includes(k)), o = D.filter(e => !e.infl.includes(k)); if (w.length >= 2 && o.length >= 2 && fs(o) - fs(w) >= 12) push(`Когда влияет ${INF[k]}, тебе заметно тяжелее`, 'Было', fs(w), 'Не было', fs(o)); });
+  const ph = {}; D.forEach(e => { if (e.cycle) (ph[e.cycle.phase] = ph[e.cycle.phase] || []).push(e); });
+  const pk = Object.keys(ph).filter(k => ph[k].length >= 2).sort((a, b) => fs(ph[b]) - fs(ph[a]));
+  if (pk.length >= 2 && fs(ph[pk[0]]) - fs(ph[pk[pk.length - 1]]) >= 15) push(`В фазе «${pk[0]}» самочувствие лучше, чем в фазе «${pk[pk.length - 1]}»`, cap(pk[0]), fs(ph[pk[0]]), cap(pk[pk.length - 1]), fs(ph[pk[pk.length - 1]]));
+  res.F.sort((a, b) => b.s - a.s); res.F = res.F.slice(0, 4);
+  if (n >= 5) { const l = fs(D.slice(-3)), p = fs(D.slice(0, -3)); if (l - p >= 12) res.trend = 'Последние 3 дня самочувствие лучше, чем раньше. Что-то изменилось к лучшему?'; else if (p - l >= 12) res.trend = 'Последние 3 дня тебе тяжелее, чем раньше. Стоит быть к себе бережнее.'; }
+  D.forEach((e, i) => { if (res.best < 0 || wellbeing(e) > wellbeing(D[res.best])) res.best = i; if (res.worst < 0 || wellbeing(e) < wellbeing(D[res.worst])) res.worst = i; });
+  res.helped = [...new Set(D.filter(e => e.feedback === 'Помогло').map(curCard).filter(Boolean))];
+  return res;
+}
+function insight() {
+  const a = analyze(entries()); if (a.n < 4) return null;
+  return a.F.length ? a.F[0].text : a.trend || 'Пока явных закономерностей не видно. Продолжай отмечать, и картина станет точнее';
+}
+
+/* ---------- темы из записей дневника ---------- */
+const TOPICS = { exam: ['экзам', 'зачёт', 'зачет', 'сесси', 'контрольн', 'выступлен', 'собеседован'], sleep: ['не могу уснуть', 'не спал', 'бессонн', 'не высып', 'плохо сплю', 'недосып'], lonely: ['одинок', 'не с кем', 'никого нет', 'не выхожу', 'сижу дома', 'скучаю'], conflict: ['поссор', 'ссор', 'конфликт', 'бесит', 'раздраж', 'злюсь', 'обидел'], busy: ['много дел', 'не успева', 'завал', 'дедлайн', 'перегруж'], future: ['будущ', 'страшно', 'боюсь', 'тревож'], tired: ['устала', 'устал', 'нет сил', 'выгор', 'вымот'] };
+const TNAME = { exam: 'экзамены и важные события', sleep: 'сон', lonely: 'одиночество', conflict: 'конфликты', busy: 'завал дел', future: 'тревогу о будущем', tired: 'усталость' };
+const TCARD = { exam: 'R04', sleep: 'R18', lonely: 'R09', conflict: 'R20', busy: 'R01', future: 'R05', tired: 'R24' };
+const topicsIn = txt => { const l = (txt || '').toLowerCase(); return Object.keys(TOPICS).filter(k => TOPICS[k].some(w => l.includes(w))); };
+const topicsOf = e => e ? topicsIn([e.note || '', ...Object.values(e.texts || {})].join(' ')) : [];
+function noteTopics(D) { const m = {}; D.forEach(e => topicsOf(e).forEach(k => (m[k] = m[k] || []).push(e.n))); return m; }
+
+/* ---------- опросники ---------- */
+const QUIZ = [
+  { key: 'who', title: 'Общее самочувствие', intro: 'Как ты себя чувствовал{а} последние две недели?', opts: [['Всё время', 5], ['Большую часть времени', 4], ['Больше половины времени', 3], ['Меньше половины времени', 2], ['Иногда', 1], ['Никогда', 0]],
+    items: ['Я {была весела|был весел} и в хорошем настроении', 'Я {чувствовала себя спокойной и расслабленной|чувствовал себя спокойным и расслабленным}', 'Я {чувствовала себя активной и энергичной|чувствовал себя активным и энергичным}', 'Я {просыпалась бодрой и отдохнувшей|просыпался бодрым и отдохнувшим}', 'Моя повседневная жизнь была наполнена тем, что меня интересует'] },
+  { key: 'phq', title: 'Тревога и настроение', intro: 'Как часто за последние две недели тебя беспокоило следующее?', opts: [['Совсем нет', 0], ['Несколько дней', 1], ['Больше половины дней', 2], ['Почти каждый день', 3]],
+    items: ['Нервозность, тревожность или ощущение, что ты на грани', 'Невозможность остановить беспокойство или справиться с ним', 'Мало интереса или удовольствия от того, чем ты занимаешься', 'Подавленность, уныние или ощущение безнадёжности'] }
+];
+const QFLAT = QUIZ.flatMap((q, qi) => q.items.map((t, ii) => ({ qi, ii, t })));
+function quizScore(ans) {
+  const who = QUIZ[0].items.reduce((s, _, i) => s + (ans['0:' + i] || 0), 0) * 4;
+  const g = (i) => ans['1:' + i] || 0, anx = g(0) + g(1), dep = g(2) + g(3);
+  return { who, anx, dep, tot: anx + dep };
+}
+function quizText(r) {
+  const w = r.who >= 72 ? ['Хорошее самочувствие', 'По ответам у тебя сейчас хороший уровень благополучия.'] : r.who > 50 ? ['Самочувствие в норме', 'В целом всё неплохо, но есть куда расти.'] : r.who > 28 ? ['Самочувствие снижено', 'Последние недели было непросто. Если это затянется, стоит поговорить со специалистом.'] : ['Самочувствие сильно снижено', 'Похоже, тебе сейчас очень тяжело. Поговорить с психологом или врачом может правда помочь.'];
+  const lvl = r.tot <= 2 ? 'низкий' : r.tot <= 5 ? 'лёгкий' : r.tot <= 8 ? 'умеренный' : 'выраженный';
+  const p = [`Общий уровень тревоги и сниженного настроения: ${lvl}.`];
+  if (r.anx >= 3) p.push('Тревога заметно выше обычного.');
+  if (r.dep >= 3) p.push('Настроение и интерес к делам заметно снижены.');
+  if (r.anx >= 3 || r.dep >= 3) p.push('Это не диагноз, но такой результат — хороший повод обсудить своё состояние со специалистом.');
+  return { wt: w[0], wd: w[1], pd: p.join(' '), heavy: r.who <= 28 || r.tot >= 9 };
+}
 const SLIDERS = [
   { key: 'sleep', q: 'Сколько ты спал{а} сегодня?', labels: ['Почти не спал{а}', 'Мало', 'Немного', 'Нормально', '{Выспалась|Выспался}'], lo: '3 ч', hi: '12 ч', w: v => v / 100, txt: v => hours(v).toString().replace('.', ',') + ' ч' },
   { key: 'quality', q: 'Как ты {выспалась|выспался}?', labels: ['{Разбитая|Разбитый}', '{Сонная|Сонный}', 'Нормально', '{Бодрая|Бодрый}', '{Полна|Полон} сил'], lo: '{разбитая|разбитый}', hi: '{полна|полон} сил', w: v => v / 100 },
@@ -108,35 +238,23 @@ function cat(w) {
 }
 
 const fresh = () => ({ day: 1, days: [], d: null, screen: 'home', step: 1, ci: 0, chat: [{ from: 'bot', text: 'Привет! Я помощник. Я анализирую твои отметки, предлагаю советы и могу просто выслушать. Выбери готовый вопрос внизу или напиши своими словами.' }], pending: '', user: null, tmp: { age: '', sex: '' }, weeklyDone: false, wstep: 0, rates: [], wfreq: 50, wtext: '', open: -1, why: false, media: false, si: 0, resetArm: false, set: defSet() });
-function defSet() { const d = new Date(); d.setDate(d.getDate() - 10); return { cycle: false, start: d.toISOString().slice(0, 10), len: 28, mlen: 5, text: false }; }
+function defSet() { const d = new Date(); d.setDate(d.getDate() - 10); return { cycle: false, start: d.toISOString().slice(0, 10), len: 28, mlen: 5, text: false, theme: 'auto' }; }
 let S = null;
 try { S = JSON.parse(localStorage.getItem(KEY)); } catch (e) { S = null; }
 if (!S || !Array.isArray(S.days)) S = fresh();
 if (!S.set) S.set = defSet();
+if (!S.set.theme) S.set.theme = 'auto';
+if (!S.quiz) S.quiz = [];
+S.days.forEach((e, i) => { if (e && !e.n) e.n = i + 1; });
 if (!S.tmp) S.tmp = { age: '', sex: '' };
 if (S.user && !S.user.birth) { S.tmp = { age: '', sex: S.user.sex }; S.user = null; }
 if (!S.user) S.screen = 'onb';
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { } };
 const newDraft = () => ({ sleep: 50, quality: 50, feel: 50, load: 50, social: 50, care: [], infl: [], fmt: [], need: [], res: '', cards: [], ki: 0, choice: '', feedback: '', note: '', texts: {}, cycle: null });
 const today = () => S.days[S.day - 1];
+const entries = () => S.days.filter(Boolean);
 const curCard = e => e && e.cards.length ? e.cards[e.ki % e.cards.length] : null;
 
-function pickCards(d) {
-  const sig = d.infl, out = [], add = id => { if (!out.includes(id)) out.push(id); };
-  const bad = S.days.filter(x => x.feedback === 'Стало хуже').map(curCard);
-  if (d.feel >= 65 && !sig.some(x => x !== 'none' && x !== 'work')) add('R22');
-  if (sig.includes('tension') && (d.feel < 35 || d.quality < 35)) add('R24');
-  [['event', 'R04'], ['future', 'R05'], ['many', 'R01'], ['lonely', 'R09'], ['irritated', 'R20'], ['tension', 'R24']].forEach(m => { if (sig.includes(m[0])) add(m[1]); });
-  if (hours(d.sleep) < 6) add('R18');
-  if (d.load > 70) add('R01');
-  if (d.need.includes('Почувствовать контакт') || d.social < 20) add('R09');
-  if (sig.includes('work') || d.need.includes('Решить проблему')) add('R02');
-  if (d.need.includes('Восстановить силы') && d.feel < 40) add('R24');
-  if ((d.res === 'Сейчас нет ресурса' || d.res === '2 минуты') && d.feel < 50) out.unshift('R24');
-  ['R01', 'R18', 'R24', 'R22'].forEach(add);
-  const uniq = out.filter((c, i) => out.indexOf(c) === i), ok = uniq.filter(c => !bad.includes(c));
-  return ok.length ? ok : uniq;
-}
 function supportKey(e) {
   const i = e.infl, neg = i.some(x => x !== 'none' && x !== 'work');
   if (i.includes('tension') || e.feel < 30) return 'low';
@@ -161,32 +279,24 @@ function cycleInfo(day) {
 }
 const plural = (n, a, b, c) => { const t = n % 10, h = n % 100; return t === 1 && h !== 11 ? a : t >= 2 && t <= 4 && (h < 12 || h > 14) ? b : c; };
 const avg = a => a.reduce((s, x) => s + x, 0) / a.length;
-function insight() {
-  const D = S.days; if (D.length < 4) return null;
-  const lo = D.filter(x => hours(x.sleep) < 6), hi = D.filter(x => hours(x.sleep) >= 6);
-  if (lo.length && hi.length && avg(hi.map(x => x.feel)) - avg(lo.map(x => x.feel)) >= 10) return 'В дни, когда ты спал{а} меньше 6 часов, самочувствие было ниже';
-  const ll = D.filter(x => x.load > 60), lh = D.filter(x => x.load <= 60);
-  if (ll.length && lh.length && avg(lh.map(x => x.feel)) - avg(ll.map(x => x.feel)) >= 10) return 'В дни с большой нагрузкой самочувствие было ниже';
-  const best = D.reduce((b, x, i) => x.feel > D[b].feel ? i : b, 0), care = D[best].care.map(k => LABELS[k].toLowerCase());
-  return 'Лучше всего ты чувствовал{а} себя в день ' + (best + 1) + (care.length ? ': ' + care.slice(0, 2).join(', ') : '');
-}
-
 const NAV = [['home', 'Сегодня', '<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20h5v-6h4v6h5V9.5"/>'], ['diary', 'Дневник', '<path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h11"/><path d="M9 8h6"/>'], ['bot', 'Помощник', '<path d="M4 5h16v11H9l-5 4z"/><path d="M9 10h.01M12 10h.01M15 10h.01"/>']];
 const nav = () => '<nav>' + NAV.map(n => `<button data-a="go" data-v="${n[0]}" class="${S.screen === n[0] || (S.screen === 'entry' && n[0] === 'diary') ? 'on' : ''}"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${n[2]}</svg>${n[1]}</button>`).join('') + '</nav>';
 const dot = e => e ? emo(e.feel / 100) : '';
 
 function vHome() {
-  const t = today(), n = S.days.length, ins = insight(), prev = S.day > 1 ? S.days[S.day - 2] : null;
+  const t = today(), n = entries().length, ins = insight(), prev = S.day > 1 ? S.days[S.day - 2] : null, lq = S.quiz[S.quiz.length - 1];
   const sheet = prev && prev.fmt.includes('rec') && !prev.feedback && !t;
   const cy = cycleInfo(S.day);
   let h = `<div class="scr"><div class="top"><h1>День ${S.day}</h1><span style="display:flex;gap:8px;align-items:center"><span class="pill">${n} ${plural(n, 'день', 'дня', 'дней')} с нами</span><button class="gear" data-a="go" data-v="settings" aria-label="Настройки"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button></span></div>`;
   if (cy) h += `<span class="chip">Цикл: день ${cy.day}, ${cy.phase} (примерно)</span>`;
   h += '<div class="card"><span class="mut" style="font-weight:600">Моя неделя</span><div class="week">' + Array.from({ length: 7 }, (_, k) => { const i = Math.floor((S.day - 1) / 7) * 7 + k; return `<span><i style="${S.days[i] ? 'background:' + dot(S.days[i]) : ''}"></i>Д${i + 1}</span>`; }).join('') + '</div></div>';
-  h += ins ? `<div class="hero"><small>Аналитика открыта · инсайт на сегодня</small><b>${esc(ins)}</b></div>` : `<div class="hero"><small>Аналитика</small><b>Откроется после 4 дней отметок. Осталось: ${4 - n}</b></div>`;
+  h += ins ? `<button class="hero" data-a="go" data-v="analytics" style="border:none;text-align:left"><small>Аналитика · инсайт на сегодня</small><b>${esc(ins)}</b><span class="heromore">Смотреть подробнее ›</span></button>` : `<div class="hero"><small>Аналитика</small><b>Откроется после 4 дней отметок. Осталось: ${4 - n}</b></div>`;
   if (n >= 4 && (!S.wDay || S.day - S.wDay >= 7)) h += '<button class="weekly" data-a="weekly"><span><b>Еженедельный опрос</b><small>1 раз в неделю · 1 минута</small></span><span aria-hidden="true" style="font-size:22px;color:#6B5A1E">›</span></button>';
-  if (!t) h += '<h1 style="font-size:22px;margin-top:4px">Как ты сегодня?</h1><button class="btn" data-a="start">Записать состояние</button>';
-  else h += `<h1 style="font-size:22px;margin-top:4px">Спасибо, что заглянул{а}!</h1><button class="btn" data-a="go" data-v="result">Открыть итог дня</button><button class="btn2" data-a="nextday">Перейти к дню ${S.day + 1} ›</button>`;
+  if (!lq || S.day - lq.day >= 14) h += `<button class="weekly quizb" data-a="quiz"><span><b>${lq ? 'Пора пройти опросник снова' : 'Пройди опросник самочувствия'}</b><small>9 вопросов · 2 минуты · точка отсчёта для аналитики</small></span><span aria-hidden="true" style="font-size:22px">›</span></button>`;
+  if (!t) h += '<h1 style="font-size:22px;margin-top:4px">Как ты сегодня?</h1><button class="btn" data-a="start">Записать состояние</button><button class="link" style="align-self:center" data-a="skip">Пропустить день, заполню позже ›</button>';
+  else h += `<h1 style="font-size:22px;margin-top:4px">Спасибо, что заглянул{а}!</h1><button class="btn" data-a="go" data-v="result">Открыть итог дня</button><button class="btn2" data-a="edit">Изменить отметку</button><button class="btn2" data-a="nextday">Перейти к дню ${S.day + 1} ›</button>`;
   h += '</div>';
+  if (S.quizOffer && !sheet) h += '<div class="sheet"><div><span class="mut" style="font-weight:600">Опросник</span><h1 style="font-size:20px">Пройдёшь короткий опросник?</h1><p style="margin:0" class="mut">9 вопросов о последних двух неделях. Это поможет увидеть, как меняется твоё самочувствие. Это не диагноз.</p><button class="btn" style="text-align:center" data-a="quiz">Пройти сейчас</button><button style="text-align:center" data-a="quizlater">Позже</button></div></div>';
   if (sheet) {
     const c = CARDS[curCard(prev)];
     h += `<div class="sheet"><div><span class="mut" style="font-weight:600">Вчерашний совет</span><h1 style="font-size:20px">Помогла ли тебе рекомендация «${esc(c.title)}»?</h1>` + ['Помогло', 'Без изменений', 'Стало хуже', 'Я отложил{а}'].map(o => `<button data-a="fb" data-v="${o}">${o}</button>`).join('') + '</div></div>';
@@ -202,8 +312,8 @@ function vSlider(cfg, v, btn) {
 const ftxt = () => S.set.text && S.screen === 'checkin' ? `<label class="field" for="ftxt">Своими словами (необязательно)<textarea class="ftxt" id="ftxt" placeholder="Можно описать подробнее">${esc((S.d.texts || {})[S.step] || '')}</textarea></label>` : '';
 function deckItems() { const k = S.step === 6 ? 'care' : 'infl'; let it = DECKS[k].items; if (k === 'infl' && S.d.infl.length) it = it.filter(x => x[1] !== 'none'); return it; }
 function vCheckin() {
-  const d = S.d, total = d.fmt.includes('rec') ? 10 : 8;
-  let h = progress(total, S.step, 'back');
+  const d = S.d, total = S.fillIdx != null ? 7 : d.fmt.includes('rec') ? 10 : 8;
+  let h = progress(total, S.step, 'back') + (S.fillIdx != null ? `<div class="fillnote">Заполняешь пропущенный день ${S.fillIdx + 1}</div>` : S.editing ? '<div class="fillnote">Меняешь сегодняшнюю отметку</div>' : '');
   if (S.step <= 5) return h + vSlider(SLIDERS[S.step - 1], d[SLIDERS[S.step - 1].key], 'next');
   if (S.step <= 7) {
     const D = DECKS[S.step === 6 ? 'care' : 'infl'], it = deckItems(), cur = it[S.ci];
@@ -218,13 +328,14 @@ function vResult() {
   const rec = e.fmt.includes('rec'), sup = e.fmt.includes('sup'), id = curCard(e), c = CARDS[id];
   let h = '<div class="scr"><h1>Твой итог дня</h1>';
   if (rec) {
-    h += `<div class="rec"><span class="k">Рекомендация</span><h3>${c.title}</h3><span class="mut">${c.obs}</span><p>${c.body}</p>`;
-    h += `<button class="link" data-a="why">${S.why ? 'Скрыть объяснение' : 'Почему этот совет?'}</button>${S.why ? `<p class="mut" style="color:#3B3550">${c.why}</p>` : ''}`;
+    const rs = (e.reasons || {})[id] || [], tip = cardTip(e);
+    h += `<div class="rec"><span class="k">Рекомендация</span><h3>${c.title}</h3><span class="mut">${rs.length ? cap(rs[0]) + (rs[1] ? ', а ещё ' + rs[1] : '') + '.' : c.obs}</span><p>${c.body}</p>${tip ? `<div class="lite">${tip}</div>` : ''}`;
+    h += `<button class="link" data-a="why">${S.why ? 'Скрыть объяснение' : 'Почему этот совет?'}</button>${S.why ? `<div class="whyb">${rs.length ? '<b>Что мы учли</b><ul>' + rs.map(x => `<li>${x}</li>`).join('') + '</ul>' : ''}<b>Как это работает</b><p>${c.why}</p></div>` : ''}`;
     h += `<button class="link" data-a="media">${S.media ? 'Скрыть подборку' : 'Что почитать и посмотреть'}</button>${S.media ? mediaBtns(id) : ''}`;
-    h += e.choice ? `<div class="lite" style="color:var(--p);font-weight:600">${e.choice === 'tried' ? 'Отлично! Завтра спрошу, помогло ли.' : 'Хорошо, совет сохранён. Вернёмся к нему позже.'}</div>` : '<button class="btn" data-a="choice" data-v="tried">Сделаю!</button><div class="row"><button class="btn2" data-a="other">Другой совет</button><button class="btn2" data-a="choice" data-v="later">Отложить</button></div>';
+    h += e.choice ? `<div class="lite" style="color:var(--pt);font-weight:600">${e.choice === 'tried' ? 'Отлично! Завтра спрошу, помогло ли.' : 'Хорошо, совет сохранён. Вернёмся к нему позже.'}</div>` : '<button class="btn" data-a="choice" data-v="tried">Сделаю!</button><div class="row"><button class="btn2" data-a="other">Другой совет</button><button class="btn2" data-a="choice" data-v="later">Отложить</button></div>';
     h += '</div>';
   }
-  if (sup) h += `<div class="sup"><small style="font-weight:600;opacity:.85">Поддержка</small><p>${SUPPORT[supportKey(e)][S.si % 2]}</p><button data-a="moresup">Ещё слова</button></div>`;
+  if (sup) h += `<div class="sup"><small style="font-weight:600;opacity:.85">Поддержка</small><p>${composeSupport(e, S.si)}</p><button data-a="moresup">Ещё слова</button></div>`;
   return h + '<div class="stack"><button class="btn" data-a="go" data-v="bot">Спросить помощника</button><button class="btn2" data-a="go" data-v="home">На главную</button></div></div>';
 }
 const TCLS = { 'Фильм': 't-film', 'Мультфильм': 't-film', 'Музыка': 't-music', 'Статья': 't-art' };
@@ -261,17 +372,17 @@ function vBot() {
 function vDiary() {
   let h = '<div class="scr"><h1 style="font-size:26px">Дневник</h1>';
   if (!S.days.length) h += '<div class="card"><b>Пока нет записей</b><span class="mut">Отметь состояние на главной, и здесь появится первый день.</span></div>';
-  S.days.map((e, i) => [e, i]).reverse().forEach(([e, i]) => { const c = curCard(e); h += `<button class="entry" data-a="open" data-v="${i}"><i style="background:${dot(e)}"></i><span style="flex:1"><b>День ${i + 1} · ${label(SLIDERS[2], e.feel)}</b><small>${e.fmt.includes('rec') && c ? 'Совет: ' + CARDS[c].title : e.fmt.includes('sup') ? 'Выбрана поддержка' : 'Отметка'}</small></span><span aria-hidden="true" style="color:var(--mut);font-size:20px">›</span></button>`; });
+  Array.from({ length: S.days.length }, (_, i) => [S.days[i], i]).reverse().forEach(([e, i]) => { if (!e) { h += `<div class="entry skipped"><i></i><span style="flex:1"><b>День ${i + 1} · пропущен</b><small>Можно заполнить задним числом</small></span><button class="btn2 sm" data-a="fill" data-v="${i}">Заполнить</button></div>`; return; } const c = curCard(e); h += `<button class="entry" data-a="open" data-v="${i}"><i style="background:${dot(e)}"></i><span style="flex:1"><b>День ${i + 1} · ${label(SLIDERS[2], e.feel)}</b><small>${e.fmt.includes('rec') && c ? 'Совет: ' + CARDS[c].title : e.fmt.includes('sup') ? 'Выбрана поддержка' : 'Отметка'}</small></span><span aria-hidden="true" style="color:var(--mut);font-size:20px">›</span></button>`; });
   return h + '</div>' + nav();
 }
 function vEntry() {
   const e = S.days[S.open], c = curCard(e), kv = (k, v) => `<div class="kv"><span>${k}</span><b>${v}</b></div>`;
-  let h = `<div class="scr"><button class="link" data-a="go" data-v="diary">‹ Все записи</button><div class="top"><h1>День ${S.open + 1}</h1><span class="pill" style="background:${dot(e)};border-color:transparent;color:var(--ink)">${label(SLIDERS[2], e.feel)}</span></div><div class="card">`;
+  let h = `<div class="scr"><button class="link" data-a="go" data-v="diary">‹ Все записи</button><div class="top"><h1>День ${S.open + 1}</h1><span class="pill" style="background:${dot(e)};border-color:transparent;color:#1E1A2E">${label(SLIDERS[2], e.feel)}</span></div><div class="card">`;
   h += kv('Сон', SLIDERS[0].txt(e.sleep)) + kv('Как {выспалась|выспался}', label(SLIDERS[1], e.quality)) + kv('Самочувствие', label(SLIDERS[2], e.feel)) + kv('Загруженность', label(SLIDERS[3], e.load)) + kv('Общение', label(SLIDERS[4], e.social));
   if (e.cycle) h += kv('Цикл', 'день ' + e.cycle.day + ', ' + e.cycle.phase);
   h += kv('Забота о себе', e.care.length ? e.care.map(k => LABELS[k]).join(', ') : 'ничего не отмечено') + kv('Что повлияло', e.infl.length ? e.infl.map(k => LABELS[k]).join(', ') : 'ничего не отмечено') + '</div>';
   if (e.fmt.includes('rec') && c) h += `<div class="rec"><span class="k">Совет дня</span><h3>${CARDS[c].title}</h3><p class="mut">${CARDS[c].obs}</p>${e.feedback ? `<div class="lite">Оценка: ${e.feedback}</div>` : ''}</div>`;
-  if (e.fmt.includes('sup')) h += `<div class="sup"><small style="font-weight:600;opacity:.85">Поддержка</small><p>${SUPPORT[supportKey(e)][0]}</p></div>`;
+  if (e.fmt.includes('sup')) h += `<div class="sup"><small style="font-weight:600;opacity:.85">Поддержка</small><p>${composeSupport(e, 0)}</p></div>`;
   const tx = Object.keys(e.texts || {}).filter(k => e.texts[k].trim());
   if (tx.length) h += '<div class="card"><b>Твои слова</b>' + tx.map(k => `<span><span class="mut">${QNAMES[k - 1]}:</span> ${esc(e.texts[k])}</span>`).join('') + '</div>';
   if (e.note) h += `<div class="card"><b>Дополнение</b><span>${esc(e.note)}</span></div>`;
@@ -283,7 +394,7 @@ function vWeekly() {
   let h = progress(3, st, 'wback');
   if (st === 1) return h + '<div class="scr"><h1>Какими были рекомендации на этой неделе?</h1><span class="mut">Можно выбрать несколько</span>' + RATES.map((r, i) => { const on = S.rates.includes(r); return `<button class="opt ${on ? 'on' : ''}" style="padding:14px 16px" aria-pressed="${on}" data-a="rate" data-v="${i}"><span class="box">${on ? '✓' : ''}</span><span><b style="font-size:16px">${r}</b></span></button>`; }).join('') + `<div style="flex:1"></div><button class="btn" data-a="wnext" ${S.rates.length ? '' : 'disabled'}>Далее</button></div>`;
   if (st === 2) return h + vSlider(WSL, S.wfreq, 'wnext');
-  return h + `<div class="scr"><h1>Что нам стоит улучшить?</h1><label class="mut" for="wt">Необязательно, но нам правда важно</label><textarea id="wt" style="min-height:160px;border:2px solid var(--lav);border-radius:16px;padding:14px;font-size:16px;resize:none;background:#fff" placeholder="Например: хочется больше советов на вечер">${esc(S.wtext)}</textarea><div style="flex:1"></div><button class="btn" data-a="wsend">Отправить</button></div>`;
+  return h + `<div class="scr"><h1>Что нам стоит улучшить?</h1><label class="mut" for="wt">Необязательно, но нам правда важно</label><textarea id="wt" style="min-height:160px;border:2px solid var(--lav);border-radius:16px;padding:14px;font-size:16px;resize:none;background:var(--card)" placeholder="Например: хочется больше советов на вечер">${esc(S.wtext)}</textarea><div style="flex:1"></div><button class="btn" data-a="wsend">Отправить</button></div>`;
 }
 const SEX = [['f', 'Женский'], ['m', 'Мужской'], ['n', 'Не указывать']];
 const ageOf = b => { if (!b) return NaN; const d = new Date(b + 'T00:00:00'), n = new Date(); let a = n.getFullYear() - d.getFullYear(); if (n.getMonth() < d.getMonth() || (n.getMonth() === d.getMonth() && n.getDate() < d.getDate())) a--; return a; };
@@ -295,6 +406,21 @@ function vOnb() {
   <div class="card"><h2>Как к тебе обращаться?</h2><div class="seg">${SEX.map(x => `<button class="${t.sex === x[0] ? 'on' : ''}" aria-pressed="${t.sex === x[0]}" data-a="osex" data-v="${x[0]}">${x[1]}</button>`).join('')}</div></div>
   <div style="flex:1"></div><button class="btn" data-a="onbdone" ${ageOk(t.age) && t.sex ? '' : 'disabled'}>Начать</button></div>`;
 }
+function vAnalytics() {
+  const D = entries(), a = analyze(D), last = D.slice(-14), nt = noteTopics(D);
+  let h = '<div class="scr"><button class="link" data-a="go" data-v="home">‹ Назад</button><h1 style="font-size:26px">Аналитика</h1>';
+  if (a.n < 4) return h + `<div class="card"><b>Пока мало данных</b><span class="mut">Аналитика откроется после 4 дней отметок. Осталось: ${4 - a.n}</span></div></div>`;
+  h += '<div class="card"><h2>Самочувствие по дням</h2><div class="chart">' + last.map(e => `<div><i style="height:${Math.max(8, e.feel)}%;background:${dot(e)}"></i>Д${e.n}</div>`).join('') + '</div>';
+  h += `<span class="mut">Лучший день — ${D[a.best].n}-й (${moodL(D[a.best].feel)}), самый тяжёлый — ${D[a.worst].n}-й (${moodL(D[a.worst].feel)}).</span></div>`;
+  if (a.trend) h += `<div class="hero" style="background:var(--p)"><small>Динамика</small><b>${a.trend}</b></div>`;
+  h += '<h2 style="margin-top:4px">Что связано с твоим самочувствием</h2>';
+  if (!a.F.length) h += '<div class="card"><span>Пока явных связей не видно: дни слишком похожи или данных мало. Продолжай отмечать, и картина станет точнее.</span></div>';
+  a.F.forEach(f => { h += `<div class="card"><b>${f.text}</b><div class="cmp">${[[f.la, f.a], [f.lb, f.b]].map(r => `<div class="r"><span>${r[0]}</span><div class="bar"><i style="width:${Math.max(8, r[1])}%;background:${emo(r[1] / 100)}"></i></div><em>${moodL(r[1])}</em></div>`).join('')}</div></div>`; });
+  const tk = Object.keys(nt); if (tk.length) h += '<div class="card"><h2>О чём ты писал{а} в дневнике</h2>' + tk.map(k => `<span>• ${cap(TNAME[k])}: ${nt[k].length > 1 ? 'дни' : 'день'} ${nt[k].join(', ')}</span>`).join('') + '</div>';
+  if (S.quiz.length) h += '<div class="card"><h2>Опросники</h2>' + S.quiz.map(r => `<div class="qrow"><small>День ${r.day}</small><b>Самочувствие ${r.who}/100 · тревога ${r.anx}/6 · настроение ${r.dep}/6</b></div>`).join('') + '</div>';
+  if (a.helped.length) h += '<div class="card"><h2>Что тебе помогало</h2>' + a.helped.map(id => `<span>• ${CARDS[id].title}</span>`).join('') + '</div>';
+  return h + `<span class="mut" style="font-size:13px">Это наблюдения по ${a.n} ${plural(a.n, 'дню', 'дням', 'дням')}, а не диагноз. Связь не всегда значит причину: чем больше отметок, тем точнее картина.</span></div>` + nav();
+}
 function vSettings() {
   const c = S.set, sw = (k, on) => `<button class="switch ${on ? 'on' : ''}" role="switch" aria-checked="${on}" data-a="tog" data-v="${k}" aria-label="${k === 'cycle' ? 'Трекер цикла' : 'Свой текст в ответах'}"></button>`;
   let h = '<div class="scr"><button class="link" data-a="go" data-v="home">‹ Назад</button><h1 style="font-size:26px">Настройки</h1>';
@@ -302,15 +428,45 @@ function vSettings() {
   h += `<div class="card"><div class="set"><span><b>Трекер цикла</b><small>Отмечать цикл, чтобы видеть, как он связан с настроением</small></span>${sw('cycle', c.cycle)}</div>`;
   if (c.cycle) { const cy = cycleInfo(S.day); h += `<label class="field" for="cstart">Первый день последних месячных<input type="date" id="cstart" value="${esc(c.start)}"></label><div class="fields"><label class="field" for="clen">Длина цикла, дней<input type="number" inputmode="numeric" min="20" max="45" id="clen" value="${+c.len}"></label><label class="field" for="cml">Месячные, дней<input type="number" inputmode="numeric" min="2" max="10" id="cml" value="${+c.mlen}"></label></div>${cy ? `<span class="chip">Сегодня: день ${cy.day}, ${cy.phase}</span>` : ''}`; }
   h += '</div>';
+  h += `<div class="card"><b>Тема оформления</b><div class="seg">${[['light', 'Светлая'], ['dark', 'Тёмная'], ['auto', 'Как в системе']].map(x => `<button class="${c.theme === x[0] ? 'on' : ''}" aria-pressed="${c.theme === x[0]}" data-a="theme" data-v="${x[0]}">${x[1]}</button>`).join('')}</div></div>`;
+  h += `<div class="card"><b>Опросники</b><span class="mut">${S.quiz.length ? 'Последний раз: день ' + S.quiz[S.quiz.length - 1].day : 'Ещё не пройден'}</span><div class="row"><button class="btn2" data-a="quiz">Пройти</button>${S.quiz.length ? '<button class="btn2" data-a="go" data-v="quizres">Результаты</button>' : ''}</div></div>`;
+  h += `<div class="card"><b>Экспорт для специалиста</b><span class="mut">Отчёт по всем дням, опросникам и наблюдениям. Можно скопировать и отправить психологу или врачу.</span><button class="btn2" data-a="go" data-v="export">Открыть отчёт</button></div>`;
   h += `<div class="card"><div class="set"><span><b>Свой текст в ответах</b><small>Под каждым вопросом чек-ина появится поле, чтобы ответить своими словами. Если выключено, только слайдеры и карточки</small></span>${sw('text', c.text)}</div></div>`;
   h += `<div class="card"><b>Данные</b><span class="mut">Сотрутся все дни, дневник, чат и настройки. После этого приложение снова спросит дату рождения и обращение.</span><button class="btn2" style="color:#B42318;border-color:#F3C4C0" data-a="reset">${S.resetArm ? 'Нажми ещё раз, чтобы стереть все дни' : 'Начать тест заново'}</button></div>`;
   return h + '</div>' + nav();
 }
+function vQuiz() {
+  const it = QFLAT[S.qi], q = QUIZ[it.qi], cur = S.qa[it.qi + ':' + it.ii];
+  return progress(QFLAT.length, S.qi + 1, 'qback') + `<div class="scr"><span class="k" style="font-size:13px;font-weight:600;color:var(--pt)">${q.title}</span><span class="mut">${q.intro}</span><h1>${it.t}</h1><div class="stack">` + q.opts.map(o => `<button class="opt ${cur === o[1] ? 'on' : ''}" style="padding:14px 16px;align-items:center" data-a="qans" data-v="${o[1]}"><span class="box">${cur === o[1] ? '✓' : ''}</span><span><b style="font-size:16px">${o[0]}</b></span></button>`).join('') + '</div></div>';
+}
+function vQuizRes() {
+  const r = S.quiz[S.quiz.length - 1], x = quizText(r), prev = S.quiz.length > 1 ? S.quiz[S.quiz.length - 2] : null;
+  let h = `<div class="scr"><h1 style="font-size:26px">Результаты опросника</h1><span class="mut">День ${r.day}. Это ориентир для тебя, а не диагноз.</span>`;
+  h += `<div class="card"><h2>${x.wt}</h2><div class="meter"><i style="width:${Math.max(4, r.who)}%;background:${emo(r.who / 100)}"></i></div><span class="mut">Индекс самочувствия: ${r.who} из 100${prev ? ` (в прошлый раз ${prev.who})` : ''}</span><span>${x.wd}</span></div>`;
+  h += `<div class="card"><h2>Тревога и настроение</h2><div class="kv"><span>Тревога</span><b>${r.anx} из 6</b></div><div class="kv"><span>Сниженное настроение</span><b>${r.dep} из 6</b></div><span>${x.pd}</span></div>`;
+  if (x.heavy) h += '<div class="card" style="border:2px solid #F3C4C0"><b>Тебе не обязательно справляться одной</b><span>Если тяжело уже давно, обратись к психологу или врачу. Если становится совсем плохо, есть экстренная помощь.</span><button class="btn2" style="color:#B42318;border-color:#F3C4C0" data-a="go" data-v="sos">Где найти помощь</button></div>';
+  return h + '<span class="mut" style="font-size:13px">Вопросы основаны на опросниках WHO-5 и PHQ-4. Повторить можно через две недели.</span><div style="flex:1"></div><button class="btn" data-a="go" data-v="home">На главную</button></div>';
+}
+function report() {
+  const D = entries(), a = analyze(D), u = S.user, L = [];
+  L.push('Отчёт о самочувствии (прототип муд-трекера)');
+  L.push(`Возраст: ${ageOf(u.birth)} · отмечено дней: ${D.length}${D.length ? ` (дни ${D[0].n}–${D[D.length - 1].n})` : ''}`);
+  if (D.length) L.push(`Среднее самочувствие: ${moodL(avg(D.map(e => e.feel)))}`);
+  L.push('', 'ПО ДНЯМ');
+  D.forEach(e => { const c = curCard(e); L.push(`День ${e.n}: самочувствие «${moodL(e.feel)}», сон ${SLIDERS[0].txt(e.sleep)} («${lc(label(SLIDERS[1], e.quality))}»), нагрузка «${lc(label(SLIDERS[3], e.load))}», общение «${lc(label(SLIDERS[4], e.social))}».` + (e.infl.length ? ` Влияло: ${e.infl.map(k => lc(LABELS[k])).join(', ')}.` : '') + (e.care.length ? ` Забота о себе: ${e.care.map(k => lc(LABELS[k])).join(', ')}.` : '') + (e.cycle ? ` Цикл: день ${e.cycle.day}.` : '') + (c ? ` Совет: «${CARDS[c].title}»${e.feedback ? ', оценка: ' + lc(e.feedback) : ''}.` : '') + (e.note ? ` Запись: ${e.note.replace(/\n/g, ' ')}` : '')); });
+  if (a.F.length || a.trend) { L.push('', 'НАБЛЮДЕНИЯ'); a.F.forEach(f => L.push('• ' + f.text)); if (a.trend) L.push('• ' + a.trend); }
+  if (S.quiz.length) { L.push('', 'ОПРОСНИКИ (WHO-5, PHQ-4)'); S.quiz.forEach(r => L.push(`День ${r.day}: индекс самочувствия ${r.who}/100, тревога ${r.anx}/6, сниженное настроение ${r.dep}/6`)); }
+  L.push('', 'Данные введены самим пользователем. Это не медицинский документ.');
+  return L.join('\n');
+}
+const vExport = () => `<div class="scr"><button class="link" data-a="go" data-v="settings">‹ Настройки</button><h1 style="font-size:26px">Отчёт для специалиста</h1><span class="mut">Проверь текст и отправь его психологу или врачу так, как тебе удобно.</span><div class="card"><div id="rep" class="rep">${esc(report())}</div></div><button class="btn" data-a="copy">Скопировать отчёт</button><span class="mut" id="cpst" aria-live="polite"></span></div>`;
 const vLoading = () => '<div class="scr" style="align-items:center;justify-content:center;gap:22px"><div class="dots" aria-hidden="true"><i></i><i></i><i></i></div><h1 style="font-size:20px;font-weight:600">Подбираю для тебя…</h1></div>';
 const vSos = () => '<div class="scr"><h1>Ты не {одна|один}. Давай сначала позаботимся о твоей безопасности</h1><p style="margin:0">Если ты можешь навредить себе или кому-то прямо сейчас, позвони в экстренную службу или кризисную линию и напиши человеку, которому доверяешь, чтобы он был рядом.</p><a href="tel:112" class="btn" style="text-align:center;text-decoration:none;background:#B42318;display:block">Позвонить 112</a><div class="card" style="text-align:center;font-weight:600">Кризисная линия: [НОМЕР КРИЗИСНОЙ ЛИНИИ]</div><button class="btn2" data-a="go" data-v="bot">Вернуться к помощнику</button></div>';
 
 function render() {
-  const v = { home: vHome, checkin: vCheckin, loading: vLoading, result: vResult, bot: vBot, diary: vDiary, entry: vEntry, weekly: vWeekly, sos: vSos, settings: vSettings, onb: vOnb, item: vItem }[S.screen] || vHome;
+  const v = { home: vHome, checkin: vCheckin, loading: vLoading, result: vResult, bot: vBot, diary: vDiary, entry: vEntry, weekly: vWeekly, sos: vSos, settings: vSettings, onb: vOnb, item: vItem, analytics: vAnalytics, quiz: vQuiz, quizres: vQuizRes, export: vExport }[S.screen] || vHome;
+  const th = S.set && S.set.theme === 'dark' || (S.set && S.set.theme === 'auto' && window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
+  document.documentElement.dataset.theme = th;
   document.getElementById('app').innerHTML = T(v());
   after(); save();
 }
@@ -357,25 +513,45 @@ function decide(yes) {
     if (yes) S.d[k].push(item[1]);
     const n = deckItems().length;
     if (S.ci + 1 >= n) { S.ci = 0; S.step++; } else S.ci++;
+    if (S.fillIdx != null && S.step === 8) return finishFill();
     render();
   }, 260);
 }
+function finishFill() {
+  const i = S.fillIdx, d = S.d; d.cards = []; d.fmt = []; d.n = i + 1; d.cycle = cycleInfo(i + 1);
+  S.days[i] = d; S.d = null; S.fillIdx = null; S.open = i; S.screen = 'entry'; render();
+}
 function finish() {
-  const d = S.d; d.cards = d.fmt.includes('rec') ? pickCards(d) : []; d.ki = 0; d.cycle = cycleInfo(S.day);
+  const d = S.d; d.cards = d.fmt.includes('rec') ? pickCards(d) : []; d.ki = 0; d.cycle = cycleInfo(S.day); d.n = S.day; d.choice = ''; S.editing = false;
   S.days[S.day - 1] = d; S.d = null; S.why = false; S.media = false; S.screen = 'loading'; render();
   setTimeout(() => { S.screen = 'result'; render(); }, 1500);
 }
 function botSay(text) { S.chat.push({ from: 'bot', text }); }
 function ask(q) {
   S.chat.push({ from: 'me', text: q }); S.pending = '';
-  const D = S.days, t = today(), last = t || D[D.length - 1], id = curCard(t);
+  const D = entries(), t = today(), last = t || D[D.length - 1], id = curCard(t);
   if (q.startsWith('Почему')) {
     if (D.length < 3) botSay(`Пока у меня ${D.length} ${plural(D.length, 'отметка', 'отметки', 'отметок')}, этого мало, чтобы делать выводы. Давай поотмечаем состояние ещё несколько дней, и я честно скажу, что вижу.`);
-    else { const ins = insight(); const f = D.slice(-7).map((x, k) => [x, D.length - Math.min(7, D.length) + k]).map(([x, i]) => `день ${i + 1}: ${label(SLIDERS[2], x.feel).toLowerCase()}, сон ${SLIDERS[0].txt(x.sleep)}`).join('\n'); botSay('Вот что я вижу по твоим отметкам:\n' + f + (ins ? '\n\nПохоже, есть связь: ' + ins.charAt(0).toLowerCase() + ins.slice(1) + '.' : '\n\nЯвной закономерности пока не вижу.') + '\nЭто наблюдение, а не диагноз: чем больше отметок, тем точнее картина.'); }
+    else {
+      const a = analyze(D), last = D.slice(-3), lt = last.map(x => moodL(x.feel)).join(', ');
+      let m = `Последние дни ты отмечал{а}: ${lt}.`;
+      const why = [];
+      if (last.filter(x => hours(x.sleep) < 6).length >= 2) why.push('в эти дни было мало сна');
+      if (last.filter(x => x.load > 70 || x.infl.includes('many')).length >= 2) why.push('было много дел');
+      if (last.filter(x => x.social < 25 || x.infl.includes('lonely')).length >= 2) why.push('мало общения');
+      const nf = {}; last.forEach(x => x.infl.filter(k => NEG.includes(k)).forEach(k => nf[k] = (nf[k] || 0) + 1)); Object.keys(nf).filter(k => nf[k] >= 2 && !['many', 'lonely'].includes(k)).forEach(k => why.push('не раз было ' + INF[k]));
+      if (why.length) m += '\nЧто повторялось: ' + why.join(', ') + '.';
+      const nt = noteTopics(D), tk = Object.keys(nt); if (tk.length) m += '\nВ дневнике ты писал{а} про ' + tk.map(k => `${TNAME[k]} (${nt[k].length > 1 ? 'дни' : 'день'} ${nt[k].join(', ')})`).join(', ') + '.';
+      if (a.n >= 4 && a.F.length) m += '\n\nПо всем дням видно: ' + a.F.slice(0, 2).map(f => lc(f.text)).join('; ') + '.';
+      else if (a.n >= 4) m += '\n\nЧёткой связи по всем дням пока не видно.';
+      if (a.trend) m += '\n' + a.trend;
+      m += '\n\nЭто наблюдения по ' + D.length + ' ' + plural(D.length, 'дню', 'дням', 'дням') + ', а не диагноз.' + (a.n >= 4 ? ' Подробнее — в «Аналитике» на главной.' : '');
+      botSay(m);
+    }
   } else if (q.startsWith('Что мне')) {
     if (!t) botSay('Сначала давай отметим, как ты сегодня, тогда я смогу подобрать совет под тебя. Нажми «Записать состояние» на главной.');
     else if (id) botSay(`Сегодня я предложил: «${CARDS[id].title}». Его можно открыть в «Итоге дня» на главной.`);
-    else botSay('Сегодня ты выбрал{а} поддержку без совета. ' + SUPPORT[supportKey(t)][0]);
+    else botSay('Сегодня ты выбрал{а} поддержку без совета. ' + composeSupport(t, 1));
   } else if (q.startsWith('Что почитать')) {
     const c = id || curCard([...D].reverse().find(x => x.cards && x.cards.length));
     if (!c) botSay('Подборка появится, когда я предложу тебе первый совет. Отметь состояние и выбери «Рекомендация».');
@@ -415,11 +591,13 @@ function sendMsg(t) {
   if (RED.some(w => low.includes(w))) { S.screen = 'sos'; render(); return; }
   S.chat.push({ from: 'me', text: t }); S.pending = '';
   const it = INTENTS.find(x => x.k.some(w => low.includes(w)));
+  const tp = topicsIn(t), seen = tp.length ? entries().filter(e => topicsOf(e).some(k => tp.includes(k))).map(e => e.n) : [];
   let ans, save = true;
   if (it && it.card) ans = `${it.open}\nМожно попробовать: ${CARDS[it.card].short}`;
   else if (it) { ans = it.say(); save = !!it.save; }
   else if (t.trim().endsWith('?')) { ans = 'Хороший вопрос. Я лучше всего помогаю с тем, что связано с твоим состоянием: могу разобрать отметки, подсказать маленький шаг или просто выслушать. Попробуй спросить по-другому или выбери готовый вопрос внизу.'; save = false; }
   else ans = 'Спасибо, что поделил{ась|ся}. Расскажи чуть подробнее: как ты себя при этом чувствуешь?';
+  if (seen.length) ans = `Ты уже писал{а} об этом в дневнике (${seen.length > 1 ? 'дни' : 'день'} ${seen.join(', ')}). ` + ans;
   botSay(ans);
   if (save && t.length > 12) { botSay('Хочешь, добавлю это в дневник, чтобы учитывать при анализе?'); S.pending = t; }
   render();
@@ -427,9 +605,18 @@ function sendMsg(t) {
 const toggle = (arr, v) => { const i = arr.indexOf(v); if (i >= 0) arr.splice(i, 1); else arr.push(v); };
 const A = {
   go: v => { S.screen = v; S.resetArm = false; render(); },
-  start: () => { S.d = newDraft(); S.step = 1; S.ci = 0; S.screen = 'checkin'; render(); },
+  start: () => { S.d = newDraft(); S.fillIdx = null; S.editing = false; S.step = 1; S.ci = 0; S.screen = 'checkin'; render(); },
+  edit: () => { const t = today(); S.d = JSON.parse(JSON.stringify(t)); S.d.care = []; S.d.infl = []; S.fillIdx = null; S.editing = true; S.step = 1; S.ci = 0; S.screen = 'checkin'; render(); },
+  fill: v => { S.d = newDraft(); S.fillIdx = +v; S.editing = false; S.step = 1; S.ci = 0; S.screen = 'checkin'; render(); },
+  skip: () => { S.days[S.day - 1] = null; S.day++; S.screen = 'home'; render(); },
+  quiz: () => { S.quizOffer = false; S.qa = {}; S.qi = 0; S.screen = 'quiz'; render(); },
+  quizlater: () => { S.quizOffer = false; render(); },
+  qans: v => { const it = QFLAT[S.qi]; S.qa[it.qi + ':' + it.ii] = +v; if (S.qi + 1 < QFLAT.length) { S.qi++; render(); } else { const r = quizScore(S.qa); S.quiz.push(Object.assign({ day: S.day }, r)); S.screen = 'quizres'; render(); } },
+  qback: () => { if (S.qi > 0) { S.qi--; render(); } else { S.screen = 'home'; render(); } },
+  theme: v => { S.set.theme = v; render(); },
+  copy: () => { const txt = T(report()), st = document.getElementById('cpst'); const ok = () => { if (st) st.textContent = 'Скопировано! Можно вставить в сообщение или заметку.'; }; const fb = () => { const el = document.getElementById('rep'); if (el) { const r = document.createRange(); r.selectNodeContents(el); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); } if (st) st.textContent = 'Текст выделен: нажми «Копировать» в меню.'; }; try { navigator.clipboard.writeText(txt).then(ok, fb); } catch (e) { fb(); } },
   next: () => { const d = S.d; if (S.step === 8 && !d.fmt.length) return; if (S.step === 9 && !d.need.length) return; if (S.step === 8 && !d.fmt.includes('rec')) return finish(); S.step++; S.ci = 0; render(); },
-  back: () => { if (S.step > 1) { S.step--; S.ci = 0; if (S.step === 7) S.d.infl = []; if (S.step === 6) S.d.care = []; } else S.screen = 'home'; render(); },
+  back: () => { if (S.step > 1) { S.step--; S.ci = 0; if (S.step === 7) S.d.infl = []; if (S.step === 6) S.d.care = []; } else { S.screen = S.fillIdx != null ? 'diary' : 'home'; S.fillIdx = null; S.editing = false; } render(); },
   swipe: v => decide(v === '1'),
   fmt: v => { toggle(S.d.fmt, v); render(); },
   need: v => { toggle(S.d.need, NEEDS[+v][0]); render(); },
@@ -444,7 +631,7 @@ const A = {
   nextday: () => { S.day++; S.screen = 'home'; S.si = 0; render(); },
   reset: () => { if (!S.resetArm) { S.resetArm = true; render(); return; } S = fresh(); S.screen = 'onb'; render(); },
   osex: v => { S.tmp.sex = v; render(); },
-  onbdone: () => { if (!(ageOk(S.tmp.age) && S.tmp.sex)) return; S.user = { birth: S.tmp.age, sex: S.tmp.sex }; S.screen = 'home'; render(); },
+  onbdone: () => { if (!(ageOk(S.tmp.age) && S.tmp.sex)) return; S.user = { birth: S.tmp.age, sex: S.tmp.sex }; S.screen = 'home'; S.quizOffer = !S.quiz.length; render(); },
   ssex: v => { S.user.sex = v; render(); },
   item: v => { const [id, i] = v.split(':'); S.item = [id, +i]; S.prev = S.screen; S.screen = 'item'; render(); document.getElementById('app').scrollTop = 0; },
   tog: v => { S.set[v] = !S.set[v]; render(); },
@@ -455,7 +642,7 @@ const A = {
   wsend: () => { S.wstep = 4; S.weeklyDone = true; S.wDay = S.day; S.rates = []; S.wfreq = 50; S.wtext = ''; render(); },
   open: v => { S.open = +v; S.screen = 'entry'; render(); },
   ask: v => ask(v),
-  savenote: v => { const t = today() || S.days[S.days.length - 1]; if (v === '1' && t) { t.note = t.note ? t.note + '\n' + S.pending : S.pending; botSay('Готово, добавил это в дневник к дню ' + (S.days.indexOf(t) + 1) + '. Буду учитывать при анализе.'); } else if (v === '1') botSay('Пока некуда сохранить: сначала отметь состояние на главной.'); else botSay('Хорошо, не сохраняю. Я рядом, если захочешь поговорить ещё.'); S.pending = ''; render(); }
+  savenote: v => { const t = today() || entries().slice(-1)[0]; if (v === '1' && t) { t.note = t.note ? t.note + '\n' + S.pending : S.pending; botSay('Готово, добавил это в дневник к дню ' + t.n + '. Буду учитывать при анализе.'); } else if (v === '1') botSay('Пока некуда сохранить: сначала отметь состояние на главной.'); else botSay('Хорошо, не сохраняю. Я рядом, если захочешь поговорить ещё.'); S.pending = ''; render(); }
 };
 document.addEventListener('click', e => { const el = e.target.closest('[data-a]'); if (!el || el.disabled) return; const f = A[el.dataset.a]; if (f) f(el.dataset.v); });
 if (S.screen === 'loading') S.screen = 'result';
